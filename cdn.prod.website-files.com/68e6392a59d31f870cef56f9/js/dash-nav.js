@@ -20,6 +20,28 @@
     function onScroll() {
       if (!ticking) { ticking = true; requestAnimationFrame(update); }
     }
+    // Games submenu. Desktop: the dropdown chips match the height of the
+    // "Our Games" chip. Mobile menu: a toggle opens the list of games.
+    document.querySelectorAll(".nav_links_item.has-sub").forEach(function (item) {
+      var link = item.querySelector(".nav_links_link");
+      var sub = item.querySelector(".nav_sub");
+      if (!link || !sub || item.classList.contains("has-toggle")) return;
+      function size() { if (link.offsetHeight) item.style.setProperty("--nav-chip-h", link.offsetHeight + "px"); }
+      size();
+      window.addEventListener("resize", size);
+      var toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "nav_sub_toggle";
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-label", "Show games");
+      toggle.addEventListener("click", function () {
+        var open = item.classList.toggle("is-open");
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      item.insertBefore(toggle, sub);
+      item.classList.add("has-toggle");
+    });
+
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
     update();
