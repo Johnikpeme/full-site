@@ -1788,7 +1788,6 @@
 <input type="hidden" name="_captcha" value="false"/>
 <input type="hidden" name="_next" value="https://dashstudios.tech/careers-social-media-content-marketing-manager?applied=1#apply" data-apply-next=""/>
 <input type="hidden" name="Role" value="Social Media &amp; Content Marketing Manager — Nouns Hunt"/>
-<input type="text" name="_honey" tabindex="-1" autocomplete="off" class="apply_trap" aria-hidden="true"/>
 <fieldset class="apply_group"><legend class="apply_legend"><span data-gradient-bg="">1</span>About you</legend>
 <div class="apply_row"><label class="apply_field"><span class="apply_label">Full name <em>*</em></span><input name="Full Name" type="text" placeholder="Your name" autocomplete="name" class="form_field" required=""/></label><label class="apply_field"><span class="apply_label">Email address <em>*</em></span><input name="email" type="email" placeholder="you@example.com" autocomplete="email" class="form_field" required=""/></label></div>
 <div class="apply_row"><label class="apply_field"><span class="apply_label">Where you're based <em>*</em></span><input name="Location" type="text" placeholder="City, country (time zone)" class="form_field" required=""/></label><label class="apply_field"><span class="apply_label">LinkedIn profile <em>*</em></span><input name="LinkedIn" type="url" placeholder="https://linkedin.com/in/…" class="form_field" required=""/></label></div>
@@ -1856,13 +1855,50 @@ document.addEventListener("DOMContentLoaded", function () {
     ["dragleave", "drop"].forEach(function (e) { drop.addEventListener(e, function () { drop.classList.remove("is-over"); }); });
   });
 
+  // Sending an application.
+  // 1) A text copy of the answers goes first through FormSubmit's JSON route,
+  //    so the studio always gets the applicant's details and email address.
+  // 2) Then the form itself is posted with the attachments.
+  var sent = false;
   form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (sent) return;
     var tooBig = Array.prototype.some.call(form.querySelectorAll("input[type=file]"), function (i) { return i.files[0] && i.files[0].size > MAX; });
-    if (tooBig) { e.preventDefault(); showError("One of your attachments is larger than 5 MB."); return; }
+    if (tooBig) { showError("One of your attachments is larger than 5 MB."); return; }
     showError("");
+    sent = true;
     form.classList.add("is-sending");
+
+    var copy = {};
+    new FormData(form).forEach(function (value, key) {
+      if (typeof value === "string" && value.trim() !== "" && key.charAt(0) !== "_") copy[key] = value.trim();
+    });
+    var files = Array.prototype.map.call(form.querySelectorAll("input[type=file]"), function (i) { return i.files[0] ? i.files[0].name : null; }).filter(Boolean);
+    copy["Files attached"] = files.length ? files.join(", ") : "none";
+    copy._subject = "Application received (text copy): " + (copy["Full Name"] || "applicant") + " - Social Media & Content Marketing Manager";
+    copy._template = "table";
+    copy._captcha = "false";
+
+    var posted = false;
+    function post() {
+      if (posted) return;
+      posted = true;
+      // an empty optional upload is left out rather than sent as a blank file
+      form.querySelectorAll("input[type=file]").forEach(function (i) { if (!i.files.length) i.disabled = true; });
+      HTMLFormElement.prototype.submit.call(form);
+    }
+    fetch(form.action.replace("formsubmit.co/", "formsubmit.co/ajax/"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(copy)
+    }).then(post, post);
+    setTimeout(post, 7000);
   });
-  window.addEventListener("pageshow", function () { form.classList.remove("is-sending"); });
+  window.addEventListener("pageshow", function () {
+    sent = false;
+    form.classList.remove("is-sending");
+    form.querySelectorAll("input[type=file]").forEach(function (i) { i.disabled = false; });
+  });
 
   // Smooth in-page jumps for "Apply" and the section list
   document.querySelectorAll("a[data-jump]").forEach(function (a) {
