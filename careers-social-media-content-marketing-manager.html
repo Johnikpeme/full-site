@@ -1782,7 +1782,7 @@
 <div class="how_title_wrap"><div data-heading-reveal="" data-wf--typography-heading--font-style="h1" class="c-heading w-variant-792802b6-ccdb-f982-5023-5fa970cf03d0 w-richtext u-margin-bottom-text u-heading-accent u-max-width-18ch u-margin-inline-auto"><h2>Think it's you? <strong>Apply now.</strong></h2></div>
 <div data-wf--typography-paragraph--font-style="text-large" class="c-text w-variant-fdb8e663-01e0-aae6-13eb-e6dfca16b689 w-richtext u-rich-text u-color-faded u-max-width-30ch u-margin-inline-auto"><p>Show us the work, tell us what you'd post first, and we'll take it from there.</p></div></div>
 <div data-wf--spacer--section-space="small" class="u-section-spacer w-variant-d422cbd0-f212-c815-68df-63414354c21d u-ignore-trim"></div>
-<div class="apply_card" data-apply-card="" data-shadow=""><form class="apply_form" data-apply-form="" action="https://formsubmit.co/dashgamingstudios@gmail.com" method="POST" enctype="multipart/form-data" accept-charset="UTF-8">
+<div class="apply_card" data-apply-card="" data-shadow=""><form class="apply_form" data-apply-form="" data-apply-endpoint="" action="https://formsubmit.co/dashgamingstudios@gmail.com" method="POST" enctype="multipart/form-data" accept-charset="UTF-8">
 <input type="hidden" name="_subject" value="New application: Social Media &amp; Content Marketing Manager (Nouns Hunt)"/>
 <input type="hidden" name="_template" value="table"/>
 <input type="hidden" name="_captcha" value="false"/>
@@ -1856,43 +1856,105 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   // Sending an application.
-  // 1) A text copy of the answers goes first through FormSubmit's JSON route,
-  //    so the studio always gets the applicant's details and email address.
-  // 2) Then the form itself is posted with the attachments.
+  // Main route: the answers and the files go straight to the studio's own
+  // Google account (the address in data-apply-endpoint), which saves the CV,
+  // logs the application and emails it. "Application sent" is only shown once
+  // that has answered that it has everything.
+  // Back-up route (used when the main one is not set up or cannot be reached):
+  // the FormSubmit relay - a text copy of the answers first, then the form
+  // itself with the attachments.
+  // If neither works the applicant is told so, and given the email address.
+  var ENDPOINT = (form.getAttribute("data-apply-endpoint") || "").trim();
+  var CONTACT = "dashgamingstudios@gmail.com";
   var sent = false;
-  form.addEventListener("submit", function (e) {
-    e.preventDefault();
-    if (sent) return;
-    var tooBig = Array.prototype.some.call(form.querySelectorAll("input[type=file]"), function (i) { return i.files[0] && i.files[0].size > MAX; });
-    if (tooBig) { showError("One of your attachments is larger than 5 MB."); return; }
-    showError("");
-    sent = true;
-    form.classList.add("is-sending");
 
+  function fileInputs() {
+    return Array.prototype.filter.call(form.querySelectorAll("input[type=file]"), function (i) { return i.files && i.files[0]; });
+  }
+  function answers() {
     var copy = {};
     new FormData(form).forEach(function (value, key) {
       if (typeof value === "string" && value.trim() !== "" && key.charAt(0) !== "_") copy[key] = value.trim();
     });
-    var files = Array.prototype.map.call(form.querySelectorAll("input[type=file]"), function (i) { return i.files[0] ? i.files[0].name : null; }).filter(Boolean);
-    copy["Files attached"] = files.length ? files.join(", ") : "none";
-    copy._subject = "Application received (text copy): " + (copy["Full Name"] || "applicant") + " - Social Media & Content Marketing Manager";
-    copy._template = "table";
-    copy._captcha = "false";
+    var names = fileInputs().map(function (i) { return i.files[0].name; });
+    copy["Files attached"] = names.length ? names.join(", ") : "none";
+    return copy;
+  }
+  function readFile(input) {
+    return new Promise(function (resolve, reject) {
+      var file = input.files[0];
+      var reader = new FileReader();
+      reader.onload = function () {
+        resolve({ field: input.name, name: file.name, type: file.type || "application/octet-stream", data: String(reader.result).split(",")[1] || "" });
+      };
+      reader.onerror = function () { reject(new Error("could not read " + file.name)); };
+      reader.readAsDataURL(file);
+    });
+  }
 
-    var posted = false;
-    function post() {
-      if (posted) return;
-      posted = true;
-      // an empty optional upload is left out rather than sent as a blank file
-      form.querySelectorAll("input[type=file]").forEach(function (i) { if (!i.files.length) i.disabled = true; });
-      HTMLFormElement.prototype.submit.call(form);
-    }
-    fetch(form.action.replace("formsubmit.co/", "formsubmit.co/ajax/"), {
+  function sendDirect(copy) {
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 180000);
+    return Promise.all(fileInputs().map(readFile)).then(function (files) {
+      // sent as plain text so the browser needs no pre-flight request
+      return fetch(ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ fields: copy, files: files, page: location.href }),
+        signal: ctrl ? ctrl.signal : undefined
+      });
+    }).then(function (res) { return res.json(); }).then(function (reply) {
+      clearTimeout(timer);
+      if (!reply || reply.ok !== true) throw new Error((reply && reply.error) || "not accepted");
+    }, function (e) { clearTimeout(timer); throw e; });
+  }
+
+  function sendRelay(copy) {
+    var body = {};
+    Object.keys(copy).forEach(function (k) { body[k] = copy[k]; });
+    body._subject = "Application received (text copy): " + (copy["Full Name"] || "applicant") + " - Social Media & Content Marketing Manager";
+    body._template = "table";
+    body._captcha = "false";
+    return fetch(form.action.replace("formsubmit.co/", "formsubmit.co/ajax/"), {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(copy)
-    }).then(post, post);
-    setTimeout(post, 7000);
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      if (!res.ok) throw new Error("relay answered " + res.status);
+      return res.json();
+    }).then(function (reply) {
+      if (!reply || String(reply.success) === "false") throw new Error("relay refused");
+      // the text copy is in; now the form itself, with the attachments
+      form.querySelectorAll("input[type=file]").forEach(function (i) { if (!i.files.length) i.disabled = true; });
+      HTMLFormElement.prototype.submit.call(form);
+    });
+  }
+
+  function finished() {
+    card.classList.add("is-done");
+    form.classList.remove("is-sending");
+    var done = card.querySelector("[data-apply-done]");
+    if (done) done.focus({ preventScroll: true });
+  }
+  function failed() {
+    sent = false;
+    form.classList.remove("is-sending");
+    showError("We couldn't send your application just now. Please try again in a minute, or email your CV and answers to " + CONTACT + ".");
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (sent) return;
+    var tooBig = fileInputs().some(function (i) { return i.files[0].size > MAX; });
+    if (tooBig) { showError("One of your attachments is larger than 5 MB."); return; }
+    showError("");
+    sent = true;
+    form.classList.add("is-sending");
+    var copy = answers();
+    var direct = ENDPOINT ? sendDirect(copy) : Promise.reject(new Error("no endpoint"));
+    direct.then(finished, function () {
+      return sendRelay(copy).then(null, failed);
+    });
   });
   window.addEventListener("pageshow", function () {
     sent = false;
